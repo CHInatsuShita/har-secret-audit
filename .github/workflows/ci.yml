@@ -8,13 +8,163 @@ on:
 
 jobs:
   test:
+    name: Test (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['20', '22']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - run: npm test
+      - run: node bin/har-secret-audit.mjs --demo --expect-fail
+      - run: node bin/har-secret-audit.mjs --demo --sanitize --out /tmp/demo.sanitized.har
+      - run: node bin/har-secret-audit.mjs /tmp/demo.sanitized.har
+
+  dogfood-action:
+    name: 'Dogfood GitHub Action (uses: ./)'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
-      - run: npm test
-      - run: node bin/har-secret-audit.mjs --demo --expect-fail
-      - run: node bin/har-secret-audit.mjs --demo --sanitize --out /tmp/demo.sanitized.har
-      - run: node bin/har-secret-audit.mjs /tmp/demo.sanitized.har
+          node-version: '22'
+
+      - name: Generate clean and leaky synthetic HAR fixtures
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs/promises";
+            import path from "node:path";
+            import { getDemoLeakyHar } from "./src/demo.mjs";
+            import { sanitizeCapture } from "./src/auditor.mjs";
+
+            const dir = path.resolve("tmp/dogfood-fixtures");
+            await fs.mkdir(path.join(dir, "clean"), { recursive: true });
+            await fs.mkdir(path.join(dir, "leaky"), { recursive: true });
+
+            const demo = getDemoLeakyHar();
+            const { sanitizedText, secondPassAudit } = sanitizeCapture(demo.rawText, {
+              fileName: demo.fileName,
+            });
+            if (!secondPassAudit.passed) {
+              throw new Error("Expected sanitized demo fixture to pass 2nd-pass audit");
+            }
+
+            await fs.writeFile(path.join(dir, "clean", "clean-capture.har"), sanitizedText, "utf8");
+            await fs.writeFile(path.join(dir, "leaky", "leaky-capture.har"), demo.rawText, "utf8");
+          '
+
+      - name: Dogfood clean HAR fixture (expect pass)
+        id: clean_audit
+        uses: ./
+        with:
+          path: tmp/dogfood-fixtures/clean
+          fail-on-secrets: 'true'
+          redact-ips: 'false'
+          write-summary: 'true'
+
+      - name: Verify clean fixture outputs
+        shell: bash
+        env:
+          OUT_STATUS: ${{ steps.clean_audit.outputs.status }}
+          OUT_FILES: ${{ steps.clean_audit.outputs.files-scanned }}
+          OUT_SECRETS: ${{ steps.clean_audit.outputs.secrets-found }}
+        run: |
+          set -euo pipefail
+          echo "clean_audit => status=$OUT_STATUS files=$OUT_FILES secrets=$OUT_SECRETS"
+          test "$OUT_STATUS" = "pass"
+          test "$OUT_FILES" = "1"
+          test "$OUT_SECRETS" = "0"
+
+      - name: Dogfood leaky HAR fixture (fail-on-secrets=false)
+        id: leaky_soft
+        uses: ./
+        with:
+          path: tmp/dogfood-fixtures/leaky/leaky-capture.har
+          fail-on-secrets: 'false'
+          redact-ips: 'false'
+          write-summary: 'true'
+
+      - name: Verify leaky soft-fail outputs
+        shell: bash
+        env:
+          OUT_STATUS: ${{ steps.leaky_soft.outputs.status }}
+          OUT_FILES: ${{ steps.leaky_soft.outputs.files-scanned }}
+          OUT_SECRETS: ${{ steps.leaky_soft.outputs.secrets-found }}
+        run: |
+          set -euo pipefail
+          echo "leaky_soft => status=$OUT_STATUS files=$OUT_FILES secrets=$OUT_SECRETS"
+          test "$OUT_STATUS" = "fail"
+          test "$OUT_FILES" = "1"
+          test "$OUT_SECRETS" = "58"
+
+      - name: Dogfood leaky HAR fixture with redact-ips=true
+        id: leaky_ips
+        uses: ./
+        with:
+          path: tmp/dogfood-fixtures/leaky/leaky-capture.har
+          fail-on-secrets: 'false'
+          redact-ips: 'true'
+          write-summary: 'false'
+
+      - name: Verify redact-ips increases findings
+        shell: bash
+        env:
+          BASE_SECRETS: ${{ steps.leaky_soft.outputs.secrets-found }}
+          IPS_SECRETS: ${{ steps.leaky_ips.outputs.secrets-found }}
+          OUT_STATUS: ${{ steps.leaky_ips.outputs.status }}
+          OUT_FILES: ${{ steps.leaky_ips.outputs.files-scanned }}
+        run: |
+          set -euo pipefail
+          echo "leaky_ips => status=$OUT_STATUS files=$OUT_FILES secrets=$IPS_SECRETS (base=$BASE_SECRETS)"
+          test "$OUT_STATUS" = "fail"
+          test "$OUT_FILES" = "1"
+          test "$IPS_SECRETS" = "78"
+          test "$IPS_SECRETS" -gt "$BASE_SECRETS"
+
+      - name: Dogfood leaky HAR fixture (fail-on-secrets=true, expect step failure)
+        id: leaky_strict
+        continue-on-error: true
+        uses: ./
+        with:
+          path: tmp/dogfood-fixtures/leaky
+          fail-on-secrets: 'true'
+          write-summary: 'false'
+
+      - name: Verify strict fail-on-secrets fails step and exposes outputs
+        shell: bash
+        env:
+          STEP_OUTCOME: ${{ steps.leaky_strict.outcome }}
+          OUT_STATUS: ${{ steps.leaky_strict.outputs.status }}
+          OUT_FILES: ${{ steps.leaky_strict.outputs.files-scanned }}
+          OUT_SECRETS: ${{ steps.leaky_strict.outputs.secrets-found }}
+        run: |
+          set -euo pipefail
+          echo "leaky_strict => outcome=$STEP_OUTCOME status=$OUT_STATUS files=$OUT_FILES secrets=$OUT_SECRETS"
+          test "$STEP_OUTCOME" = "failure"
+          test "$OUT_STATUS" = "fail"
+          test "$OUT_FILES" = "1"
+          test "$OUT_SECRETS" = "58"
+
+      - name: Remove temporary fixtures and dogfood default repository scan
+        run: rm -rf tmp/dogfood-fixtures
+
+      - name: Dogfood default inputs on repository root
+        id: repo_default
+        uses: ./
+
+      - name: Verify default repository scan outputs
+        shell: bash
+        env:
+          OUT_STATUS: ${{ steps.repo_default.outputs.status }}
+          OUT_FILES: ${{ steps.repo_default.outputs.files-scanned }}
+          OUT_SECRETS: ${{ steps.repo_default.outputs.secrets-found }}
+        run: |
+          set -euo pipefail
+          echo "repo_default => status=$OUT_STATUS files=$OUT_FILES secrets=$OUT_SECRETS"
+          test "$OUT_STATUS" = "pass"
+          test "$OUT_FILES" = "0"
+          test "$OUT_SECRETS" = "0"

@@ -1,0 +1,48 @@
+name: 'HAR Secret Audit'
+author: 'CHInatsuShita'
+description: 'Audit W3C HAR 1.2 captures, .env files & logs offline for leaked tokens, cookies & PII with masked PR summaries.'
+
+branding:
+  icon: 'lock'
+  color: 'blue'
+
+inputs:
+  path:
+    description: 'File or directory path to audit (default "." recursively scans .har and .env files; pass a file path to audit any target file)'
+    required: false
+    default: '.'
+  fail-on-secrets:
+    description: 'Fail the workflow step when one or more secrets or PII leaks are detected (true/false)'
+    required: false
+    default: 'true'
+  redact-ips:
+    description: 'Also flag IPv4 addresses and HAR serverIPAddress fields as findings (true/false)'
+    required: false
+    default: 'false'
+  write-summary:
+    description: 'Write a masked Markdown audit summary table to $GITHUB_STEP_SUMMARY (true/false)'
+    required: false
+    default: 'true'
+
+outputs:
+  secrets-found:
+    description: 'Total number of secret/PII findings detected across all scanned files'
+    value: ${{ steps.audit.outputs.secrets-found }}
+  files-scanned:
+    description: 'Total number of files audited'
+    value: ${{ steps.audit.outputs.files-scanned }}
+  status:
+    description: 'Audit verdict: pass or fail'
+    value: ${{ steps.audit.outputs.status }}
+
+runs:
+  using: 'composite'
+  steps:
+    - id: audit
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FAIL_ON_SECRETS: ${{ inputs.fail-on-secrets }}
+        INPUT_REDACT_IPS: ${{ inputs.redact-ips }}
+        INPUT_WRITE_SUMMARY: ${{ inputs.write-summary }}
+      run: node "${{ github.action_path }}/scripts/run-action.mjs"

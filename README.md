@@ -1,8 +1,9 @@
 # har-secret-audit
 
-**Zero-dependency CLI to audit and sanitize W3C `.har` 1.2 network captures, `.env` files, and server logs offline before attaching them to Zendesk, Jira, or GitHub Issues.**
+**Zero-dependency CLI & GitHub Action to audit and sanitize W3C `.har` 1.2 network captures, `.env` files, and server logs offline before attaching them to Zendesk, Jira, or GitHub Issues.**
 
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+[![GitHub Action](https://img.shields.io/badge/GitHub%20Action-v1-2088FF?logo=github-actions&logoColor=white)](./action.yml)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](./package.json)
 [![Node >=20](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org/)
 
@@ -25,7 +26,65 @@ When support asks a customer or engineer to export a Chrome / Firefox DevTools `
 
 ---
 
-## Quickstart
+## Use in GitHub Actions (`uses: CHInatsuShita/har-secret-audit@v1`)
+
+Block accidental commits of raw `.har` network captures or `.env` files on every pull request and push. The composite action requires **zero external npm dependencies**, runs completely offline on the runner (Node.js >=20), emits file annotations, exposes structured outputs, and writes a **masked Markdown summary table** to `$GITHUB_STEP_SUMMARY` without ever printing raw secret values.
+
+Create `.github/workflows/har-secret-audit.yml`:
+
+```yaml
+name: HAR & Env Secret Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  har-secret-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Audit HAR captures and .env files
+        id: har_audit
+        uses: CHInatsuShita/har-secret-audit@v1
+        with:
+          path: '.'
+          fail-on-secrets: 'true'
+          redact-ips: 'false'
+          write-summary: 'true'
+
+      - name: Check audit outputs
+        if: always()
+        run: |
+          echo "Status: ${{ steps.har_audit.outputs.status }}"
+          echo "Files scanned: ${{ steps.har_audit.outputs.files-scanned }}"
+          echo "Secrets found: ${{ steps.har_audit.outputs.secrets-found }}"
+```
+
+### Action Inputs
+
+| Input | Description | Required | Default |
+| :--- | :--- | :---: | :--- |
+| `path` | File or directory path to audit. When pointed at a directory (default `.`), recursively scans `.har` and `.env` / `.env.*` files while skipping `.git`, `node_modules`, build outputs, and `.env.example`/`.env.sample`/`.env.template` templates. Pass a specific file path to audit any `.har`, `.env`, `.log`, or `.json` file directly. | No | `.` |
+| `fail-on-secrets` | Exit non-zero (`1`) and fail the workflow step when one or more secrets or PII leaks are detected (`true` / `false`). Set to `false` for warn-only / reporting pipelines. | No | `'true'` |
+| `redact-ips` | Also flag IPv4 addresses and HAR `serverIPAddress` fields as findings (`true` / `false`). | No | `'false'` |
+| `write-summary` | Append a masked Markdown audit report table to `$GITHUB_STEP_SUMMARY` (`true` / `false`). Raw secret values are never printed. | No | `'true'` |
+
+### Action Outputs
+
+| Output | Description | Example |
+| :--- | :--- | :--- |
+| `secrets-found` | Total number of secret/PII findings detected across all audited files | `0` or `58` |
+| `files-scanned` | Total number of files audited | `1` |
+| `status` | Overall audit verdict (`pass` when zero secrets and zero validation errors; otherwise `fail`) | `pass` / `fail` |
+
+> **Caught a leaky capture in CI?** Scrub it locally with `node bin/har-secret-audit.mjs <file> --sanitize --out clean.har`, or inspect interactive entry-by-entry diffs and generate a SHA-256 Audit Certificate 100% offline in the **[HarScrub Web App](https://harscrub.pages.dev)** — part of **[ZeroUpload Studio](https://zeroupload-hub.pages.dev)**.
+
+---
+
+## Quickstart (CLI)
 
 Requires **Node.js 20+** (no `npm install` needed — zero dependencies!).
 

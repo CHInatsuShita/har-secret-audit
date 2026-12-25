@@ -14,7 +14,8 @@
     "devtools",
     "pii",
     "nodejs",
-    "cli"
+    "cli",
+    "github-action"
   ],
   "bin": {
     "har-secret-audit": "./bin/har-secret-audit.mjs"
