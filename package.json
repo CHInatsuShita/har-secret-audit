@@ -1,0 +1,38 @@
+{
+  "name": "har-secret-audit",
+  "version": "1.0.0",
+  "description": "Zero-dependency CLI to audit and sanitize W3C HAR 1.2 network captures, .env files, and server logs offline with deterministic placeholders and 2nd-pass zero-leak verification.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "har",
+    "har-sanitizer",
+    "secret-scanner",
+    "security",
+    "privacy",
+    "redaction",
+    "devtools",
+    "pii",
+    "nodejs",
+    "cli"
+  ],
+  "bin": {
+    "har-secret-audit": "./bin/har-secret-audit.mjs"
+  },
+  "exports": {
+    ".": "./src/auditor.mjs",
+    "./demo": "./src/demo.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "demo": "node bin/har-secret-audit.mjs --demo"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CHInatsuShita/har-secret-audit.git"
+  },
+  "homepage": "https://harscrub.pages.dev"
+}
